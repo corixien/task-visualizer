@@ -2,30 +2,31 @@
   'use strict';
 
   // ---------- Konstanten ----------
-  const MIN_W = 240;
-  const MIN_H = 160;
+  const MIN_W = 200;
+  const MIN_H = 100;
+  const DEF_W = 270;
+  const DEF_H = 120;
   const COLORS = ['orange', 'hell', 'grau', 'dunkel'];
   const COLOR_LABELS = { orange: 'Orange', hell: 'Hellgrau', grau: 'Grau', dunkel: 'Dunkelgrau' };
   const SIZE_CLASSES = ['fs-s', 'fs-m', 'fs-l', 'fs-xl'];
-  const ALLOWED_TAGS = new Set(['P', 'DIV', 'SPAN', 'B', 'STRONG', 'I', 'EM', 'U', 'BR', 'UL', 'OL', 'LI', 'INPUT']);
-  const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'NOSCRIPT', 'TEMPLATE', 'LINK', 'META']);
-  const KEEP_CLASS = /^(fs-s|fs-m|fs-l|fs-xl|task)$/;
+  const ALLOWED = new Set(['P', 'DIV', 'SPAN', 'B', 'STRONG', 'I', 'EM', 'U', 'BR']);
+  const KEEP_CLASS = /^(fs-s|fs-m|fs-l|fs-xl)$/;
   const ZWSP = '​';
 
   // ---------- DOM ----------
   const boardEl = document.getElementById('board');
   const emptyHint = document.getElementById('empty-hint');
   const statusEl = document.getElementById('status');
-  const archiveDoneBtn = document.getElementById('archive-done');
+  const doneBtn = document.getElementById('archive-done');
   const archiveCountEl = document.getElementById('archive-count');
   const archiveList = document.getElementById('archive-list');
   const archiveEmpty = document.getElementById('archive-empty');
-  const addBtn = document.getElementById('add-note');
+  const addBtn = document.getElementById('add-card');
 
   // ---------- Zustand ----------
-  let board = { notes: [], archive: [] };
+  let board = { cards: [], archive: [] };
   let loaded = false;
-  const noteEls = new Map();
+  const cardEls = new Map();
   let editingId = null;
   let topZ = 1;
   let saveTimer = null;
@@ -42,28 +43,19 @@
     return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
   }
 
-  function findNote(id) {
-    return board.notes.find((n) => n.id === id);
+  function findCard(id) {
+    return board.cards.find((c) => c.id === id);
   }
 
   function setStatus(text) {
     statusEl.textContent = text;
   }
 
-  function button(label, onClick, className = 'btn-ghost') {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = className;
-    b.textContent = label;
-    b.addEventListener('click', onClick);
-    return b;
-  }
-
   function formatDate(ts) {
     return new Date(ts).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
   }
 
-  // Erlaubt nur die Formatierungen, die der Editor erzeugt.
+  // Nur die Formatierungen, die der Editor erzeugt, bleiben erhalten.
   function sanitize(html) {
     const tpl = document.createElement('template');
     tpl.innerHTML = html || '';
@@ -78,15 +70,9 @@
         child.remove();
         continue;
       }
-      const tag = child.tagName;
-      if (DROP_TAGS.has(tag)) {
-        child.remove();
-        continue;
-      }
-      if (!ALLOWED_TAGS.has(tag) || (tag === 'INPUT' && child.getAttribute('type') !== 'checkbox')) {
+      if (!ALLOWED.has(child.tagName)) {
         cleanChildren(child);
-        if (tag === 'INPUT') child.remove();
-        else child.replaceWith(...child.childNodes);
+        child.replaceWith(...child.childNodes);
         continue;
       }
       for (const attr of [...child.attributes]) {
@@ -94,8 +80,6 @@
           const keep = attr.value.split(/\s+/).filter((c) => KEEP_CLASS.test(c));
           if (keep.length) child.setAttribute('class', keep.join(' '));
           else child.removeAttribute('class');
-        } else if (tag === 'INPUT' && (attr.name === 'type' || attr.name === 'checked')) {
-          // erlaubt
         } else {
           child.removeAttribute(attr.name);
         }
@@ -110,31 +94,10 @@
     return tpl.content.textContent.replace(/​/g, '').replace(/\s+/g, ' ').trim();
   }
 
-  // Titel = erste nicht leere Zeile der Notiz.
-  function noteTitle(note) {
-    const tpl = document.createElement('template');
-    tpl.innerHTML = sanitize(note.html);
-    for (const child of tpl.content.childNodes) {
-      const line = child.textContent.replace(/​/g, '').replace(/\s+/g, ' ').trim();
-      if (line) return line.slice(0, 40);
-    }
-    return 'Notiz';
-  }
-
-  function countChecked() {
-    let n = 0;
-    for (const note of board.notes) {
-      const tpl = document.createElement('template');
-      tpl.innerHTML = note.html;
-      n += tpl.content.querySelectorAll('.task > input[checked]').length;
-    }
-    return n;
-  }
-
   // ---------- Speichern ----------
   function markDirty() {
     if (!loaded) return;
-    updateArchiveButton();
+    updateDoneButton();
     setStatus('Speichert …');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 300);
@@ -161,56 +124,69 @@
   }
 
   // ---------- Geometrie ----------
-  function applyGeometry(el, note) {
-    el.style.left = `${note.x}px`;
-    el.style.top = `${note.y}px`;
-    el.style.width = `${note.w}px`;
-    el.style.height = `${note.h}px`;
+  function applyGeometry(el, card) {
+    el.style.left = `${card.x}px`;
+    el.style.top = `${card.y}px`;
+    el.style.width = `${card.w}px`;
+    el.style.height = `${card.h}px`;
   }
 
   function bringToFront(el) {
     el.style.zIndex = String(++topZ);
   }
 
-  function startDrag(e, id) {
-    const note = findNote(id);
-    const el = noteEls.get(id);
-    if (!note || !el) return;
+  // Ziehen: ab 4 px Bewegung wird verschoben, ohne Bewegung gilt es als Klick.
+  function onCardPointerDown(e, id, el) {
+    if (e.button !== 0) return;
+    const target = e.target;
+    if (target.closest('.check, .card-del, .card-toolbar, .resize')) return;
+    const editing = editingId === id;
+    if (editing && target.closest('.card-body')) return;
+
+    const card = findCard(id);
+    if (!card) return;
     e.preventDefault();
     bringToFront(el);
+
     const sx = e.clientX;
     const sy = e.clientY;
-    const ox = note.x;
-    const oy = note.y;
+    const ox = card.x;
+    const oy = card.y;
+    let moved = false;
+
     const move = (ev) => {
-      note.x = Math.max(0, ox + ev.clientX - sx);
-      note.y = Math.max(0, oy + ev.clientY - sy);
-      applyGeometry(el, note);
+      const dx = ev.clientX - sx;
+      const dy = ev.clientY - sy;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      moved = true;
+      card.x = Math.max(0, ox + dx);
+      card.y = Math.max(0, oy + dy);
+      applyGeometry(el, card);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      markDirty();
+      if (moved) markDirty();
+      else if (!editing) setEditing(id, true);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   }
 
   function startResize(e, id) {
-    const note = findNote(id);
-    const el = noteEls.get(id);
-    if (!note || !el) return;
+    const card = findCard(id);
+    const el = cardEls.get(id);
+    if (!card || !el) return;
     e.preventDefault();
-    e.stopPropagation();
     bringToFront(el);
     const sx = e.clientX;
     const sy = e.clientY;
-    const ow = note.w;
-    const oh = note.h;
+    const ow = card.w;
+    const oh = card.h;
     const move = (ev) => {
-      note.w = Math.max(MIN_W, ow + ev.clientX - sx);
-      note.h = Math.max(MIN_H, oh + ev.clientY - sy);
-      applyGeometry(el, note);
+      card.w = Math.max(MIN_W, ow + ev.clientX - sx);
+      card.h = Math.max(MIN_H, oh + ev.clientY - sy);
+      applyGeometry(el, card);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -221,32 +197,32 @@
     window.addEventListener('pointerup', up);
   }
 
-  // ---------- Notizen rendern ----------
+  // ---------- Karten rendern ----------
   function renderBoard() {
-    for (const el of noteEls.values()) el.remove();
-    noteEls.clear();
+    for (const el of cardEls.values()) el.remove();
+    cardEls.clear();
     editingId = null;
-    for (const note of board.notes) addNoteEl(note);
-    emptyHint.hidden = board.notes.length > 0;
-    updateArchiveButton();
+    for (const card of board.cards) addCardEl(card);
+    emptyHint.hidden = board.cards.length > 0;
+    updateDoneButton();
   }
 
-  function addNoteEl(note) {
+  function setDone(el, done) {
+    el.classList.toggle('done', done);
+    el.querySelector('.check').setAttribute('aria-pressed', String(done));
+  }
+
+  function addCardEl(card) {
     const el = document.createElement('article');
-    el.className = 'note';
-    el.dataset.id = note.id;
-    el.dataset.color = note.color;
+    el.className = 'card';
+    el.dataset.id = card.id;
+    el.dataset.color = card.color;
     el.innerHTML = `
-      <div class="note-bar">
-        <span class="grip" aria-hidden="true">⠿</span>
-        <span class="note-title"></span>
-        <div class="note-actions">
-          <button type="button" class="btn-edit" title="Bearbeiten">Bearbeiten</button>
-          <button type="button" class="btn-delete" title="Notiz löschen" aria-label="Notiz löschen">✕</button>
-        </div>
-      </div>
-      <div class="note-toolbar" hidden>
-        <select class="tb-size" title="Schriftgröße" aria-label="Schriftgröße">
+      <button type="button" class="check" title="Erledigt" aria-label="Als erledigt markieren" aria-pressed="false"></button>
+      <div class="card-body" data-placeholder="Task eingeben …"></div>
+      <button type="button" class="card-del" title="Task löschen" aria-label="Task löschen">×</button>
+      <div class="card-toolbar" hidden>
+        <select class="tb-size" aria-label="Schriftgröße">
           <option value="fs-s">Klein</option>
           <option value="fs-m" selected>Normal</option>
           <option value="fs-l">Groß</option>
@@ -254,96 +230,66 @@
         </select>
         <button type="button" class="tb" data-cmd="bold" title="Fett"><b>B</b></button>
         <button type="button" class="tb" data-cmd="italic" title="Kursiv"><i>I</i></button>
-        <button type="button" class="tb" data-cmd="p" title="Neuer Absatz">¶</button>
-        <button type="button" class="tb" data-cmd="ul" title="Aufzählung">•</button>
-        <button type="button" class="tb" data-cmd="task" title="Task mit Checkbox">☐</button>
         <span class="swatches">${COLORS.map(
           (c) => `<button type="button" class="sw" data-color="${c}" title="${COLOR_LABELS[c]}" aria-label="${COLOR_LABELS[c]}"></button>`
         ).join('')}</span>
         <button type="button" class="btn-done">Fertig</button>
       </div>
-      <div class="note-body" data-placeholder="Text eingeben …"></div>
-      <div class="resize" title="Größe ändern" aria-hidden="true"></div>
+      <div class="resize" aria-hidden="true"></div>
     `;
 
-    el.querySelector('.note-title').textContent = noteTitle(note);
-    el.querySelector('.note-body').innerHTML = sanitize(note.html);
-    applyGeometry(el, note);
-    el.style.zIndex = String(note.z || 1);
+    const body = el.querySelector('.card-body');
+    body.innerHTML = sanitize(card.html);
+    applyGeometry(el, card);
+    setDone(el, card.done);
 
-    const bar = el.querySelector('.note-bar');
-    const toolbar = el.querySelector('.note-toolbar');
-    const body = el.querySelector('.note-body');
-
-    el.addEventListener('pointerdown', () => bringToFront(el));
-
-    bar.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('button')) return;
-      startDrag(e, note.id);
-    });
-
-    el.querySelector('.btn-edit').addEventListener('click', () => setEditing(note.id, true));
-    el.querySelector('.btn-done').addEventListener('click', () => setEditing(note.id, false));
-    el.querySelector('.btn-delete').addEventListener('click', () => deleteNote(note.id));
+    el.addEventListener('pointerdown', (e) => onCardPointerDown(e, card.id, el));
     el.querySelector('.resize').addEventListener('pointerdown', (e) => {
-      if (e.button === 0) startResize(e, note.id);
+      if (e.button === 0) startResize(e, card.id);
     });
 
-    // Toolbar-Klicks sollen die Textauswahl nicht verlieren.
+    el.querySelector('.check').addEventListener('click', () => toggleDone(card.id));
+    el.querySelector('.card-del').addEventListener('click', () => deleteCard(card.id));
+
+    const toolbar = el.querySelector('.card-toolbar');
+    // Klicks in der Werkzeugleiste sollen die Textauswahl im Text behalten.
     toolbar.addEventListener('mousedown', (e) => {
       if (!e.target.closest('select')) e.preventDefault();
     });
     toolbar.addEventListener('click', (e) => {
       const sw = e.target.closest('.sw');
       if (sw) {
-        setColor(note.id, sw.dataset.color);
+        setColor(card.id, sw.dataset.color);
         return;
       }
       const cmd = e.target.closest('[data-cmd]');
-      if (cmd) runCommand(note.id, cmd.dataset.cmd);
+      if (cmd) runCommand(card.id, cmd.dataset.cmd);
+      if (e.target.closest('.btn-done')) setEditing(card.id, false);
     });
-    toolbar.querySelector('.tb-size').addEventListener('change', (e) => applySize(note.id, e.target.value));
+    toolbar.querySelector('.tb-size').addEventListener('change', (e) => applySize(card.id, e.target.value));
 
-    body.addEventListener('click', (e) => {
-      const cb = e.target.closest('input[type="checkbox"]');
-      if (cb) {
-        cb.toggleAttribute('checked', cb.checked);
-        syncNote(note.id);
-        return;
-      }
-      if (editingId !== note.id) setEditing(note.id, true);
-    });
-    body.addEventListener('input', () => syncNote(note.id));
-    body.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || e.shiftKey) return;
-      const sel = window.getSelection();
-      const node = sel && sel.anchorNode;
-      const elNode = node && (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement);
-      const row = elNode && elNode.closest('.task');
-      if (row && row.parentNode === body) {
-        e.preventDefault();
-        const next = makeTaskRow('');
-        row.after(next);
-        focusEnd(next.querySelector('span'));
-        syncNote(note.id);
-      }
+    body.addEventListener('input', () => syncCard(card.id));
+    body.addEventListener('paste', (e) => {
+      // Nur Text einfügen, keine fremden Formatierungen.
+      e.preventDefault();
+      const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+      document.execCommand('insertText', false, text);
     });
 
-    noteEls.set(note.id, el);
+    cardEls.set(card.id, el);
     boardEl.appendChild(el);
     return el;
   }
 
   // ---------- Bearbeiten ----------
   function setEditing(id, on) {
-    const el = noteEls.get(id);
+    const el = cardEls.get(id);
     if (!el) return;
     if (on && editingId && editingId !== id) setEditing(editingId, false);
 
     el.classList.toggle('editing', on);
-    el.querySelector('.note-toolbar').hidden = !on;
-    el.querySelector('.btn-edit').hidden = on;
-    const body = el.querySelector('.note-body');
+    el.querySelector('.card-toolbar').hidden = !on;
+    const body = el.querySelector('.card-body');
     body.contentEditable = on ? 'true' : 'false';
 
     if (on) {
@@ -351,18 +297,24 @@
       bringToFront(el);
       body.focus();
       focusEnd(body);
-    } else {
-      if (editingId === id) editingId = null;
-      syncNote(id);
+      return;
     }
+
+    if (editingId === id) editingId = null;
+    // Leere, neue Karten werden beim Verlassen wieder entfernt.
+    const card = findCard(id);
+    if (card && !card.done && plainText(body.innerHTML) === '') {
+      deleteCardSilently(id);
+      return;
+    }
+    syncCard(id);
   }
 
-  function syncNote(id) {
-    const note = findNote(id);
-    const el = noteEls.get(id);
-    if (!note || !el) return;
-    note.html = sanitize(el.querySelector('.note-body').innerHTML);
-    el.querySelector('.note-title').textContent = noteTitle(note);
+  function syncCard(id) {
+    const card = findCard(id);
+    const el = cardEls.get(id);
+    if (!card || !el) return;
+    card.html = sanitize(el.querySelector('.card-body').innerHTML);
     markDirty();
   }
 
@@ -376,38 +328,36 @@
   }
 
   function setColor(id, color) {
-    const note = findNote(id);
-    const el = noteEls.get(id);
-    if (!note || !el || !COLORS.includes(color)) return;
-    note.color = color;
+    const card = findCard(id);
+    const el = cardEls.get(id);
+    if (!card || !el || !COLORS.includes(color)) return;
+    card.color = color;
     el.dataset.color = color;
     markDirty();
   }
 
   function runCommand(id, cmd) {
-    const el = noteEls.get(id);
+    const el = cardEls.get(id);
     if (!el) return;
-    const body = el.querySelector('.note-body');
+    const body = el.querySelector('.card-body');
     if (editingId !== id) setEditing(id, true);
     body.focus();
     if (cmd === 'bold') document.execCommand('bold');
     else if (cmd === 'italic') document.execCommand('italic');
-    else if (cmd === 'p') document.execCommand('formatBlock', false, 'p');
-    else if (cmd === 'ul') document.execCommand('insertUnorderedList');
-    else if (cmd === 'task') insertTask(body);
-    syncNote(id);
+    syncCard(id);
   }
 
   function applySize(id, cls) {
-    const el = noteEls.get(id);
+    const el = cardEls.get(id);
     if (!el || editingId !== id || !SIZE_CLASSES.includes(cls)) return;
-    const body = el.querySelector('.note-body');
+    const body = el.querySelector('.card-body');
     body.focus();
     const sel = window.getSelection();
     if (!sel.rangeCount || !body.contains(sel.anchorNode)) return;
     const range = sel.getRangeAt(0);
 
     if (range.collapsed) {
+      // Ohne Markierung gilt die Größe für den nächsten Text.
       const span = document.createElement('span');
       span.className = cls;
       span.textContent = ZWSP;
@@ -430,90 +380,106 @@
         );
       });
     }
-    syncNote(id);
+    syncCard(id);
   }
 
-  function makeTaskRow(text) {
-    const row = document.createElement('div');
-    row.className = 'task';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    const span = document.createElement('span');
-    span.textContent = text || ZWSP;
-    row.append(cb, span);
-    return row;
+  // ---------- Karten anlegen, abhaken, löschen ----------
+  // Sucht die erste freie Stelle im sichtbaren Bereich, damit sich Karten nicht überdecken.
+  function findFreeSpot(w, h) {
+    const gap = 24;
+    const startX = 32;
+    const startY = 32;
+    // Ist das Board gerade ausgeblendet (Archiv), gilt eine Standardgröße.
+    const width = boardEl.clientWidth || 1000;
+    const height = boardEl.clientHeight || 700;
+    const maxX = Math.max(startX, width - w - gap);
+    const maxY = Math.max(startY, height + boardEl.scrollTop);
+    const overlaps = (x, y) =>
+      board.cards.some(
+        (c) => x < c.x + c.w + gap && x + w + gap > c.x && y < c.y + c.h + gap && y + h + gap > c.y
+      );
+    for (let y = startY; y <= maxY; y += 40) {
+      for (let x = startX; x <= maxX; x += 40) {
+        if (!overlaps(x, y)) return { x, y };
+      }
+    }
+    // Kein Platz im sichtbaren Bereich: unten anhängen.
+    const bottom = board.cards.reduce((m, c) => Math.max(m, c.y + c.h), 0);
+    return { x: startX, y: bottom + gap };
   }
 
-  function insertTask(body) {
-    const sel = window.getSelection();
-    const row = makeTaskRow('');
-    let anchor = sel && sel.rangeCount && body.contains(sel.anchorNode) ? sel.anchorNode : null;
-    while (anchor && anchor.parentNode && anchor.parentNode !== body) anchor = anchor.parentNode;
-    if (anchor && anchor.parentNode === body) anchor.after(row);
-    else body.appendChild(row);
-    focusEnd(row.querySelector('span'));
-  }
-
-  // ---------- Notizen anlegen / löschen ----------
-  function addNote() {
-    const count = board.notes.length;
-    const offset = (count % 8) * 28;
-    const note = {
+  function addCard() {
+    const spot = findFreeSpot(DEF_W, DEF_H);
+    const card = {
       id: uid(),
-      x: boardEl.scrollLeft + 40 + offset,
-      y: boardEl.scrollTop + 40 + offset,
-      w: 280,
-      h: 200,
-      color: 'hell',
+      x: spot.x,
+      y: spot.y,
+      w: DEF_W,
+      h: DEF_H,
+      color: 'orange',
+      done: false,
       html: '',
     };
-    board.notes.push(note);
+    board.cards.push(card);
     emptyHint.hidden = true;
-    addNoteEl(note);
+    addCardEl(card);
     markDirty();
-    setEditing(note.id, true);
+    setEditing(card.id, true);
   }
 
-  function deleteNote(id) {
-    if (!window.confirm('Diese Notiz wirklich löschen?')) return;
+  function toggleDone(id) {
+    const card = findCard(id);
+    const el = cardEls.get(id);
+    if (!card || !el) return;
+    card.done = !card.done;
+    setDone(el, card.done);
+    markDirty();
+  }
+
+  function deleteCard(id) {
+    if (!window.confirm('Diesen Task wirklich löschen?')) return;
+    deleteCardSilently(id);
+  }
+
+  function deleteCardSilently(id) {
     if (editingId === id) editingId = null;
-    board.notes = board.notes.filter((n) => n.id !== id);
-    const el = noteEls.get(id);
+    board.cards = board.cards.filter((c) => c.id !== id);
+    const el = cardEls.get(id);
     if (el) el.remove();
-    noteEls.delete(id);
-    emptyHint.hidden = board.notes.length > 0;
+    cardEls.delete(id);
+    emptyHint.hidden = board.cards.length > 0;
     markDirty();
   }
 
   // ---------- Archiv ----------
-  function updateArchiveButton() {
-    const n = countChecked();
-    archiveDoneBtn.textContent = `Erledigte archivieren (${n})`;
-    archiveDoneBtn.disabled = n === 0;
+  function updateDoneButton() {
+    const n = board.cards.filter((c) => c.done).length;
+    doneBtn.textContent = n ? `Erledigte archivieren (${n})` : 'Erledigte archivieren';
+    doneBtn.disabled = n === 0;
     archiveCountEl.textContent = board.archive.length ? `(${board.archive.length})` : '';
   }
 
   function archiveDone() {
     if (editingId) setEditing(editingId, false);
-    let moved = 0;
-    for (const note of board.notes) {
-      const tpl = document.createElement('template');
-      tpl.innerHTML = note.html;
-      const done = [...tpl.content.querySelectorAll('.task > input[checked]')].map((i) => i.parentElement);
-      if (!done.length) continue;
-      const from = noteTitle(note);
-      for (const row of done) {
-        const text = row.textContent.replace(/​/g, '').trim() || 'Ohne Text';
-        board.archive.unshift({ id: uid(), text, from, archivedAt: Date.now() });
-        row.remove();
-        moved++;
-      }
-      note.html = tpl.innerHTML;
+    const done = board.cards.filter((c) => c.done);
+    if (!done.length) return;
+    const now = Date.now();
+    for (const card of done) {
+      board.archive.unshift({ id: uid(), html: card.html, archivedAt: now });
     }
-    if (!moved) return;
+    board.cards = board.cards.filter((c) => !c.done);
     renderBoard();
     renderArchive();
     markDirty();
+  }
+
+  function button(label, onClick, className = 'btn') {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = className;
+    b.textContent = label;
+    b.addEventListener('click', onClick);
+    return b;
   }
 
   function renderArchive() {
@@ -527,17 +493,17 @@
       info.className = 'arch-info';
       const text = document.createElement('div');
       text.className = 'arch-text';
-      text.textContent = item.text;
+      text.innerHTML = sanitize(item.html);
       const meta = document.createElement('div');
       meta.className = 'arch-meta';
-      meta.textContent = `${item.from ? `aus „${item.from}“ · ` : ''}${formatDate(item.archivedAt)}`;
+      meta.textContent = `Archiviert am ${formatDate(item.archivedAt)}`;
       info.append(text, meta);
 
       const actions = document.createElement('div');
       actions.className = 'arch-actions';
       actions.append(
         button('Zurück aufs Board', () => restoreItem(item.id)),
-        button('Löschen', () => deleteArchived(item.id), 'btn-ghost danger')
+        button('Löschen', () => deleteArchived(item.id), 'btn danger')
       );
 
       li.append(info, actions);
@@ -549,19 +515,16 @@
     const idx = board.archive.findIndex((a) => a.id === id);
     if (idx < 0) return;
     const [item] = board.archive.splice(idx, 1);
-    const count = board.notes.length;
-    const offset = (count % 8) * 28;
-    const row = makeTaskRow(item.text);
-    row.querySelector('input').toggleAttribute('checked', true);
-    row.querySelector('input').checked = true;
-    board.notes.push({
+    const spot = findFreeSpot(DEF_W, DEF_H);
+    board.cards.push({
       id: uid(),
-      x: 40 + offset,
-      y: 40 + offset,
-      w: 280,
-      h: 160,
-      color: 'hell',
-      html: row.outerHTML,
+      x: spot.x,
+      y: spot.y,
+      w: DEF_W,
+      h: DEF_H,
+      color: 'orange',
+      done: true,
+      html: item.html,
     });
     renderBoard();
     renderArchive();
@@ -582,6 +545,7 @@
     document.getElementById('view-board').hidden = onArchive;
     document.getElementById('view-archiv').hidden = !onArchive;
     addBtn.hidden = onArchive;
+    doneBtn.hidden = onArchive;
     document.querySelectorAll('.seg').forEach((a) => {
       a.classList.toggle('active', (a.dataset.view === 'archiv') === onArchive);
     });
@@ -590,24 +554,32 @@
 
   // ---------- Start ----------
   function normalize(raw) {
-    const notes = Array.isArray(raw.notes) ? raw.notes : [];
+    const cards = Array.isArray(raw.cards) ? raw.cards : [];
+    const archive = Array.isArray(raw.archive) ? raw.archive : [];
     return {
-      notes: notes.map((n) => ({
-        id: String(n.id),
-        x: Math.max(0, num(n.x, 40)),
-        y: Math.max(0, num(n.y, 40)),
-        w: Math.max(MIN_W, num(n.w, 280)),
-        h: Math.max(MIN_H, num(n.h, 200)),
-        color: COLORS.includes(n.color) ? n.color : 'hell',
-        html: typeof n.html === 'string' ? n.html : '',
+      cards: cards.map((c) => ({
+        id: String(c.id),
+        x: Math.max(0, num(c.x, 40)),
+        y: Math.max(0, num(c.y, 40)),
+        w: Math.max(MIN_W, num(c.w, DEF_W)),
+        h: Math.max(MIN_H, num(c.h, DEF_H)),
+        color: COLORS.includes(c.color) ? c.color : 'orange',
+        done: c.done === true,
+        html: typeof c.html === 'string' ? c.html : '',
       })),
-      archive: Array.isArray(raw.archive) ? raw.archive.filter((a) => a && typeof a.id === 'string') : [],
+      archive: archive
+        .filter((a) => a && typeof a.id === 'string')
+        .map((a) => ({
+          id: a.id,
+          html: typeof a.html === 'string' ? a.html : '',
+          archivedAt: num(a.archivedAt, Date.now()),
+        })),
     };
   }
 
   async function init() {
-    addBtn.addEventListener('click', addNote);
-    archiveDoneBtn.addEventListener('click', archiveDone);
+    addBtn.addEventListener('click', addCard);
+    doneBtn.addEventListener('click', archiveDone);
     window.addEventListener('hashchange', showView);
     window.addEventListener('beforeunload', () => {
       if (saveTimer) flushSave();
@@ -631,7 +603,7 @@
       setStatus('Bereit');
     } catch (err) {
       // Ohne geladene Daten nicht speichern, sonst würde das Board überschrieben.
-      setStatus('Server nicht erreichbar – Daten werden nicht gespeichert');
+      setStatus('Server nicht erreichbar – nichts wird gespeichert');
     }
   }
 

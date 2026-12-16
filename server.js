@@ -18,7 +18,7 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-const EMPTY_BOARD = { notes: [], archive: [] };
+const EMPTY_BOARD = { cards: [], archive: [] };
 
 function readBoard(dataFile) {
   try {
@@ -42,9 +42,9 @@ function isValidBoard(value) {
   return (
     value !== null &&
     typeof value === 'object' &&
-    Array.isArray(value.notes) &&
+    Array.isArray(value.cards) &&
     Array.isArray(value.archive) &&
-    value.notes.every((n) => n && typeof n.id === 'string') &&
+    value.cards.every((c) => c && typeof c.id === 'string') &&
     value.archive.every((a) => a && typeof a.id === 'string')
   );
 }

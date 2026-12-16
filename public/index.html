@@ -8,7 +8,11 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Task Visualizer</div>
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span class="brand-name">Task Visualizer</span>
+      <span id="status" class="status" role="status" aria-live="polite"></span>
+    </div>
 
     <nav class="switch" aria-label="Ansicht wählen">
       <a href="#board" class="seg" data-view="board">Board</a>
@@ -16,19 +20,18 @@
     </nav>
 
     <div class="top-right">
-      <span id="status" class="status" role="status" aria-live="polite"></span>
-      <button id="add-note" class="btn-plus" type="button" title="Neue Notiz" aria-label="Neue Notiz">+</button>
+      <button id="archive-done" class="btn" type="button" disabled>Erledigte archivieren</button>
+      <button id="add-card" class="btn-plus" type="button" title="Neuer Task" aria-label="Neuer Task">+</button>
     </div>
   </header>
 
   <main>
     <section id="view-board" class="view">
       <div id="board" class="board">
-        <p id="empty-hint" class="empty-hint" hidden>Klicke oben rechts auf + und lege deine erste Notiz an.</p>
+        <p id="empty-hint" class="empty-hint" hidden>
+          Noch keine Tasks. Oben rechts auf <strong>+</strong> klicken, um den ersten Task anzulegen.
+        </p>
       </div>
-      <footer class="board-footer">
-        <button id="archive-done" class="btn-ghost" type="button" disabled>Erledigte archivieren (0)</button>
-      </footer>
     </section>
 
     <section id="view-archiv" class="view" hidden>

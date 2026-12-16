@@ -1,15 +1,15 @@
 # Task Visualizer
 
-Ein lokales Korkbrett für Sticky-Notes und Tasks. Läuft im Browser auf `localhost`.
+Eine große To-do-Liste als Board: jeder Task ist eine Karte, die du abhaken kannst.
 
 ## Features
 
-- **Plus-Button** oben rechts legt eine neue Notiz an.
-- **Notizen verschieben** per Griff in der oberen Leiste, **Größe ändern** per Ecke unten rechts.
-- **Bearbeiten**: Auf „Bearbeiten“ klicken (oder auf den Text), dann Schriftgröße, **fett**, *kursiv*, Absätze, Aufzählungen und Tasks. Mit „Fertig“ oder `Esc` wieder raus.
-- **Farben** pro Notiz: Orange, Hellgrau, Grau, Dunkelgrau.
-- **Tasks** sind Checkboxen in einer Notiz. Abgehakte Tasks bleiben durchgestrichen auf dem Board, bis du „Erledigte archivieren“ klickst.
-- **Archiv** (zweite Seite, Switch oben): erledigte Tasks, mit „Zurück aufs Board“ oder „Löschen“.
+- **Plus oben rechts** legt eine neue Task-Karte an, die direkt zum Schreiben bereit ist.
+- **Karte anklicken** öffnet den Bearbeitungsmodus: Schriftgröße, **fett**, *kursiv*, Farbe. Mit „Fertig“ oder `Esc` wieder raus.
+- **Karte verschieben**: einfach ziehen. **Größe ändern**: Ecke unten rechts ziehen.
+- **Abhaken**: Kreis links in der Karte. Erledigte Karten bleiben durchgestrichen auf dem Board.
+- **Erledigte archivieren** räumt alle abgehakten Karten ins Archiv.
+- **Archiv** (Switch oben): Karten mit „Zurück aufs Board“ holen oder endgültig löschen.
 - **Speicherung** automatisch in `data/board.json` über einen kleinen Node-Server.
 
 ## Starten
@@ -37,10 +37,17 @@ npm test
 | `server.js` | Node-Server: liefert `public/` aus und speichert das Board (`GET`/`PUT /api/board`) |
 | `public/index.html` | Seitenstruktur |
 | `public/styles.css` | Theme und Layout |
-| `public/app.js` | Board, Editor, Tasks, Archiv |
+| `public/app.js` | Board, Karten, Editor, Archiv |
 | `test/server.test.js` | Tests für API und statische Auslieferung |
-| `data/board.json` | Deine Daten (wird nicht ins Git committed) |
+| `data/board.json` | Deine Daten (nicht im Git) |
 
-## Datensicherung
+## Datenmodell
 
-Die Daten liegen in `data/board.json`. Diese Datei sichern, wenn du nichts verlieren willst.
+```json
+{
+  "cards": [{ "id": "…", "x": 40, "y": 40, "w": 270, "h": 120, "color": "orange", "done": false, "html": "Text" }],
+  "archive": [{ "id": "…", "html": "Text", "archivedAt": 1700000000000 }]
+}
+```
+
+Die Daten sichern, wenn du nichts verlieren willst: `data/board.json` kopieren.

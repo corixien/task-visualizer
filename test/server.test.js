@@ -28,13 +28,13 @@ after(async () => {
 test('GET /api/board liefert leeres Board, wenn noch keine Datei existiert', async () => {
   const res = await fetch(`${base}/api/board`);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { notes: [], archive: [] });
+  assert.deepEqual(await res.json(), { cards: [], archive: [] });
 });
 
 test('PUT /api/board speichert und GET liefert dasselbe Board', async () => {
   const board = {
-    notes: [{ id: 'n1', x: 10, y: 20, w: 240, h: 180, color: 'orange', html: '<p>Hallo</p>' }],
-    archive: [{ id: 'a1', text: 'Erledigt', from: 'Notiz', archivedAt: 1700000000000 }],
+    cards: [{ id: 'c1', x: 10, y: 20, w: 260, h: 120, color: 'orange', done: false, html: 'Milch kaufen' }],
+    archive: [{ id: 'a1', html: 'Brot', archivedAt: 1700000000000 }],
   };
   const put = await fetch(`${base}/api/board`, {
     method: 'PUT',
@@ -52,7 +52,7 @@ test('PUT mit ungültigem Format wird mit 400 abgelehnt', async () => {
   const res = await fetch(`${base}/api/board`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ notes: 'kaputt' }),
+    body: JSON.stringify({ cards: 'kaputt', archive: [] }),
   });
   assert.equal(res.status, 400);
 });
@@ -83,8 +83,9 @@ test('Pfad-Traversal außerhalb von public ist blockiert', async () => {
 });
 
 test('isValidBoard prüft Struktur', () => {
-  assert.equal(isValidBoard({ notes: [], archive: [] }), true);
-  assert.equal(isValidBoard({ notes: [] }), false);
+  assert.equal(isValidBoard({ cards: [], archive: [] }), true);
+  assert.equal(isValidBoard({ notes: [], archive: [] }), false);
+  assert.equal(isValidBoard({ cards: [] }), false);
   assert.equal(isValidBoard(null), false);
-  assert.equal(isValidBoard({ notes: [{}], archive: [] }), false);
+  assert.equal(isValidBoard({ cards: [{}], archive: [] }), false);
 });
