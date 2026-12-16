@@ -1,0 +1,16 @@
+{
+  "name": "task-visualizer",
+  "version": "0.1.0",
+  "description": "Lokales Korkbrett mit Sticky-Notes und Tasks",
+  "private": true,
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

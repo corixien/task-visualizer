@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task Visualizer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Task Visualizer</div>
+
+    <nav class="switch" aria-label="Ansicht wählen">
+      <a href="#board" class="seg" data-view="board">Board</a>
+      <a href="#archiv" class="seg" data-view="archiv">Archiv <span id="archive-count"></span></a>
+    </nav>
+
+    <div class="top-right">
+      <span id="status" class="status" role="status" aria-live="polite"></span>
+      <button id="add-note" class="btn-plus" type="button" title="Neue Notiz" aria-label="Neue Notiz">+</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-board" class="view">
+      <div id="board" class="board">
+        <p id="empty-hint" class="empty-hint" hidden>Klicke oben rechts auf + und lege deine erste Notiz an.</p>
+      </div>
+      <footer class="board-footer">
+        <button id="archive-done" class="btn-ghost" type="button" disabled>Erledigte archivieren (0)</button>
+      </footer>
+    </section>
+
+    <section id="view-archiv" class="view" hidden>
+      <div class="archive-wrap">
+        <h2>Archiv</h2>
+        <p id="archive-empty" class="muted">Noch nichts archiviert.</p>
+        <ul id="archive-list" class="archive-list"></ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

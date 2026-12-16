@@ -1,0 +1,90 @@
+'use strict';
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createServer, isValidBoard } = require('../server');
+
+let server;
+let base;
+let tmpDir;
+let dataFile;
+
+before(async () => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-test-'));
+  dataFile = path.join(tmpDir, 'board.json');
+  server = createServer({ dataFile });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('GET /api/board liefert leeres Board, wenn noch keine Datei existiert', async () => {
+  const res = await fetch(`${base}/api/board`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { notes: [], archive: [] });
+});
+
+test('PUT /api/board speichert und GET liefert dasselbe Board', async () => {
+  const board = {
+    notes: [{ id: 'n1', x: 10, y: 20, w: 240, h: 180, color: 'orange', html: '<p>Hallo</p>' }],
+    archive: [{ id: 'a1', text: 'Erledigt', from: 'Notiz', archivedAt: 1700000000000 }],
+  };
+  const put = await fetch(`${base}/api/board`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(board),
+  });
+  assert.equal(put.status, 200);
+
+  const get = await fetch(`${base}/api/board`);
+  assert.deepEqual(await get.json(), board);
+  assert.ok(fs.existsSync(dataFile), 'Datei wurde geschrieben');
+});
+
+test('PUT mit ungültigem Format wird mit 400 abgelehnt', async () => {
+  const res = await fetch(`${base}/api/board`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ notes: 'kaputt' }),
+  });
+  assert.equal(res.status, 400);
+});
+
+test('PUT mit kaputtem JSON wird mit 400 abgelehnt', async () => {
+  const res = await fetch(`${base}/api/board`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{nicht json',
+  });
+  assert.equal(res.status, 400);
+});
+
+test('Nicht erlaubte Methode auf /api/board gibt 405', async () => {
+  const res = await fetch(`${base}/api/board`, { method: 'DELETE' });
+  assert.equal(res.status, 405);
+});
+
+test('Statische Startseite wird ausgeliefert', async () => {
+  const res = await fetch(`${base}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/html/);
+});
+
+test('Pfad-Traversal außerhalb von public ist blockiert', async () => {
+  const res = await fetch(`${base}/..%2Fserver.js`);
+  assert.notEqual(res.status, 200);
+});
+
+test('isValidBoard prüft Struktur', () => {
+  assert.equal(isValidBoard({ notes: [], archive: [] }), true);
+  assert.equal(isValidBoard({ notes: [] }), false);
+  assert.equal(isValidBoard(null), false);
+  assert.equal(isValidBoard({ notes: [{}], archive: [] }), false);
+});
