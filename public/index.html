@@ -33,10 +33,17 @@
         <span class="scale-bar"></span>
         <span class="scale-label hard">Schwer<span class="scale-dot"></span></span>
       </div>
-      <div id="board" class="board">
-        <p id="empty-hint" class="empty-hint" hidden>
-          Noch keine Tasks. Oben rechts auf <strong>+</strong> klicken, um den ersten Task anzulegen.
-        </p>
+      <div class="stage">
+        <div class="vscale" aria-hidden="true">
+          <span class="vlabel top">Dringend</span>
+          <span class="vbar"></span>
+          <span class="vlabel bottom">Später</span>
+        </div>
+        <div id="board" class="board">
+          <p id="empty-hint" class="empty-hint" hidden>
+            Noch keine Tasks. Oben rechts auf <strong>+</strong> klicken, um den ersten Task anzulegen.
+          </p>
+        </div>
       </div>
     </section>
 

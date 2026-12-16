@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DEFAULT_DATA_FILE = path.join(__dirname, 'data', 'board.json');
+// Standard: data/board.json. Mit TV_DATA_FILE lässt sich eine andere Datei verwenden (z. B. zum Testen).
+const DEFAULT_DATA_FILE = process.env.TV_DATA_FILE || path.join(__dirname, 'data', 'board.json');
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 const MIME = {
@@ -33,6 +34,10 @@ function readBoard(dataFile) {
 
 function writeBoard(dataFile, board) {
   fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+  // Vor jedem Überschreiben die bisherige Fassung sichern (board.json.bak).
+  if (fs.existsSync(dataFile)) {
+    fs.copyFileSync(dataFile, `${dataFile}.bak`);
+  }
   const tmp = `${dataFile}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(board, null, 2), 'utf8');
   fs.renameSync(tmp, dataFile);

@@ -12,6 +12,8 @@
   // Einheitliche Grundschrift: nie größer als BASE_MAX, nie kleiner als BASE_MIN.
   const BASE_MIN = 11;
   const BASE_MAX = 22;
+  // Ab so vielen Tagen bis zur Deadline liegt eine Karte ganz unten (später).
+  const DEADLINE_HORIZON = 28;
   const COLORS = ['orange', 'hell', 'grau', 'dunkel'];
   const COLOR_LABELS = { orange: 'Orange', hell: 'Hellgrau', grau: 'Grau', dunkel: 'Dunkelgrau' };
   const SIZE_CLASSES = ['fs-s', 'fs-m', 'fs-l', 'fs-xl'];
@@ -38,6 +40,8 @@
   let saveTimer = null;
   let saveChain = Promise.resolve();
   let fitTimer = null;
+  let lastWidth = 0;
+  let lastHeight = 0;
 
   // ---------- Helfer ----------
   function uid() {
@@ -50,34 +54,10 @@
     return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
   }
 
-  function findCard(id) {
-    return board.cards.find((c) => c.id === id);
-  }
-
-  // ---------- Schwierigkeit = horizontale Position ----------
-  // d = 0 ganz links (einfach), d = 1 ganz rechts (schwer). So bleibt die Zuordnung
-  // auch bei anderer Fenstergröße erhalten.
-  let lastWidth = 0;
   const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
-  function boardWidth() {
-    if (boardEl.clientWidth) lastWidth = boardEl.clientWidth;
-    return lastWidth || 1000;
-  }
-
-  // Wie weit sich eine Karte horizontal bewegen kann.
-  function travel(card) {
-    return Math.max(0, boardWidth() - card.w);
-  }
-
-  function leftOf(card) {
-    return clamp01(card.d) * travel(card);
-  }
-
-  // Setzt die Schwierigkeit so, dass die Karte an der Stelle left steht.
-  function setLeft(card, left) {
-    const t = travel(card);
-    card.d = t > 0 ? clamp01(left / t) : 0;
+  function findCard(id) {
+    return board.cards.find((c) => c.id === id);
   }
 
   function setStatus(text) {
@@ -127,7 +107,103 @@
     return tpl.content.textContent.replace(/​/g, '').replace(/\s+/g, ' ').trim();
   }
 
+  // ---------- Board-Maße ----------
+  function boardWidth() {
+    if (boardEl.clientWidth) lastWidth = boardEl.clientWidth;
+    return lastWidth || 1000;
+  }
+
+  function boardHeight() {
+    if (boardEl.clientHeight) lastHeight = boardEl.clientHeight;
+    return lastHeight || 700;
+  }
+
+  // ---------- Schwierigkeit = horizontale Position ----------
+  // d = 0 ganz links (einfach), d = 1 ganz rechts (schwer).
+  function travel(card) {
+    return Math.max(0, boardWidth() - card.w);
+  }
+
+  function leftOf(card) {
+    return clamp01(card.d) * travel(card);
+  }
+
+  function setLeft(card, left) {
+    const t = travel(card);
+    card.d = t > 0 ? clamp01(left / t) : 0;
+  }
+
+  // ---------- Dringlichkeit = vertikale Position ----------
+  // u = 1 oben (dringend), u = 0 unten (später).
+  // Hat eine Karte eine Deadline, bestimmt sie u automatisch.
+  function daysUntil(iso) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const target = new Date(y, m - 1, d);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.round((target - today) / 86400000);
+  }
+
+  function urgencyFromDays(days) {
+    return clamp01(1 - days / DEADLINE_HORIZON);
+  }
+
+  function urgencyOf(card) {
+    return card.deadline ? urgencyFromDays(daysUntil(card.deadline)) : clamp01(card.u);
+  }
+
+  function vTravel(card) {
+    return Math.max(0, boardHeight() - card.h);
+  }
+
+  function topOf(card) {
+    return (1 - urgencyOf(card)) * vTravel(card);
+  }
+
+  function setTop(card, top) {
+    const t = vTravel(card);
+    card.u = t > 0 ? clamp01(1 - top / t) : 0.5;
+  }
+
   // ---------- Speichern ----------
+  function markDirty() {
+    if (!loaded) return;
+    scheduleFit();
+    updateDoneButton();
+    setStatus('Speichert …');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flushSave, 300);
+  }
+
+  function flushSave(onUnload = false) {
+    if (!loaded) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const payload = JSON.stringify(board);
+
+    const send = async () => {
+      try {
+        const res = await fetch('/api/board', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          // keepalive nur beim Schließen: Browser begrenzen solche Requests auf 64 KB.
+          keepalive: onUnload,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setStatus('Gespeichert');
+      } catch (err) {
+        // Server nicht erreichbar: Änderungen bleiben im Speicher, es wird automatisch erneut versucht.
+        setStatus('Server nicht erreichbar – Änderungen werden gespeichert, sobald er läuft');
+        if (!onUnload) {
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(() => flushSave(), 3000);
+        }
+      }
+    };
+    saveChain = saveChain.then(send);
+  }
+
   // ---------- Einheitliche Schriftgröße ----------
   // Misst, wie groß der Text in genau dieser Karte höchstens sein darf (Binärsuche).
   function fitBase(html, body) {
@@ -176,52 +252,17 @@
     fitTimer = setTimeout(updateUniformSize, 60);
   }
 
-  function markDirty() {
-    if (!loaded) return;
-    scheduleFit();
-    updateDoneButton();
-    setStatus('Speichert …');
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(flushSave, 300);
-  }
-
-  function flushSave(onUnload = false) {
-    if (!loaded) return;
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    const payload = JSON.stringify(board);
-
-    const send = async () => {
-      try {
-        const res = await fetch('/api/board', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: payload,
-          // keepalive nur beim Schließen: Browser begrenzen solche Requests auf 64 KB.
-          keepalive: onUnload,
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setStatus('Gespeichert');
-      } catch (err) {
-        // Server nicht erreichbar: Änderungen bleiben im Speicher, es wird automatisch erneut versucht.
-        setStatus('Server nicht erreichbar – Änderungen werden gespeichert, sobald er läuft');
-        if (!onUnload) {
-          clearTimeout(saveTimer);
-          saveTimer = setTimeout(() => flushSave(), 3000);
-        }
-      }
-    };
-    saveChain = saveChain.then(send);
-  }
-
   // ---------- Geometrie ----------
   function applyGeometry(el, card) {
     const left = leftOf(card);
+    const top = topOf(card);
     card.x = Math.round(left);
+    card.y = Math.round(top);
     el.style.left = `${left}px`;
-    el.style.top = `${card.y}px`;
+    el.style.top = `${top}px`;
     el.style.width = `${card.w}px`;
     el.style.height = `${card.h}px`;
+    renderDue(el, card);
   }
 
   function bringToFront(el) {
@@ -229,6 +270,7 @@
   }
 
   // Ziehen: ab 4 px Bewegung wird verschoben, ohne Bewegung gilt es als Klick.
+  // Karten mit Deadline bleiben vertikal an ihre Dringlichkeit gebunden.
   function onCardPointerDown(e, id, el) {
     if (e.button !== 0) return;
     const target = e.target;
@@ -244,7 +286,7 @@
     const sx = e.clientX;
     const sy = e.clientY;
     const ol = leftOf(card);
-    const oy = card.y;
+    const ot = topOf(card);
     let moved = false;
 
     const move = (ev) => {
@@ -252,9 +294,10 @@
       const dy = ev.clientY - sy;
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
-      // Horizontal bestimmt die Schwierigkeit, vertikal nur die Lage auf dem Board.
       setLeft(card, Math.min(travel(card), Math.max(0, ol + dx)));
-      card.y = Math.max(0, oy + dy);
+      if (!card.deadline) {
+        setTop(card, Math.min(vTravel(card), Math.max(0, ot + dy)));
+      }
       applyGeometry(el, card);
     };
     const up = () => {
@@ -277,12 +320,14 @@
     const sy = e.clientY;
     const ow = card.w;
     const oh = card.h;
-    // Beim Vergrößern bleibt die linke Kante stehen.
+    // Beim Vergrößern bleiben linke und obere Kante stehen.
     const left0 = leftOf(card);
+    const top0 = topOf(card);
     const move = (ev) => {
       card.w = Math.min(boardWidth(), Math.max(MIN_W, ow + ev.clientX - sx));
-      card.h = Math.max(MIN_H, oh + ev.clientY - sy);
+      card.h = Math.min(boardHeight(), Math.max(MIN_H, oh + ev.clientY - sy));
       setLeft(card, left0);
+      setTop(card, Math.min(top0, vTravel(card)));
       applyGeometry(el, card);
     };
     const up = () => {
@@ -310,6 +355,28 @@
     el.querySelector('.check').setAttribute('aria-pressed', String(done));
   }
 
+  // Deadline-Anzeige: Text und Farbe je nach Dringlichkeit.
+  function renderDue(el, card) {
+    const due = el.querySelector('.due');
+    if (!due) return;
+    if (!card.deadline) {
+      due.hidden = true;
+      return;
+    }
+    const days = daysUntil(card.deadline);
+    const [y, m, d] = card.deadline.split('-').map(Number);
+    const dateText = new Date(y, m - 1, d).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+    let when;
+    if (days < 0) when = 'überfällig';
+    else if (days === 0) when = 'heute';
+    else if (days === 1) when = 'morgen';
+    else when = `in ${days} Tagen`;
+    due.textContent = `bis ${dateText} · ${when}`;
+    due.hidden = false;
+    due.classList.toggle('due-hot', days <= 3);
+    due.classList.toggle('due-warm', days > 3 && days <= 14);
+  }
+
   function addCardEl(card) {
     const el = document.createElement('article');
     el.className = 'card';
@@ -318,6 +385,7 @@
     el.innerHTML = `
       <button type="button" class="check" title="Erledigt" aria-label="Als erledigt markieren" aria-pressed="false"></button>
       <div class="card-body" data-placeholder="Task eingeben …"></div>
+      <div class="due" hidden></div>
       <button type="button" class="card-del" title="Task löschen" aria-label="Task löschen">×</button>
       <div class="card-toolbar" hidden>
         <select class="tb-size" aria-label="Schriftgröße">
@@ -328,6 +396,11 @@
         </select>
         <button type="button" class="tb" data-cmd="bold" title="Fett"><b>B</b></button>
         <button type="button" class="tb" data-cmd="italic" title="Kursiv"><i>I</i></button>
+        <label class="tb-date-wrap" title="Deadline">
+          <span>Deadline</span>
+          <input type="date" class="tb-date" aria-label="Deadline">
+        </label>
+        <button type="button" class="tb tb-clear" title="Deadline entfernen" aria-label="Deadline entfernen">×</button>
         <span class="swatches">${COLORS.map(
           (c) => `<button type="button" class="sw" data-color="${c}" title="${COLOR_LABELS[c]}" aria-label="${COLOR_LABELS[c]}"></button>`
         ).join('')}</span>
@@ -338,6 +411,7 @@
 
     const body = el.querySelector('.card-body');
     body.innerHTML = sanitize(card.html);
+    el.querySelector('.tb-date').value = card.deadline || '';
     applyGeometry(el, card);
     setDone(el, card.done);
 
@@ -352,7 +426,7 @@
     const toolbar = el.querySelector('.card-toolbar');
     // Klicks in der Werkzeugleiste sollen die Textauswahl im Text behalten.
     toolbar.addEventListener('mousedown', (e) => {
-      if (!e.target.closest('select')) e.preventDefault();
+      if (!e.target.closest('select, input')) e.preventDefault();
     });
     toolbar.addEventListener('click', (e) => {
       const sw = e.target.closest('.sw');
@@ -360,11 +434,16 @@
         setColor(card.id, sw.dataset.color);
         return;
       }
+      if (e.target.closest('.tb-clear')) {
+        setDeadline(card.id, null);
+        return;
+      }
       const cmd = e.target.closest('[data-cmd]');
       if (cmd) runCommand(card.id, cmd.dataset.cmd);
       if (e.target.closest('.btn-done')) setEditing(card.id, false);
     });
     toolbar.querySelector('.tb-size').addEventListener('change', (e) => applySize(card.id, e.target.value));
+    toolbar.querySelector('.tb-date').addEventListener('change', (e) => setDeadline(card.id, e.target.value || null));
 
     body.addEventListener('input', () => syncCard(card.id));
     body.addEventListener('paste', (e) => {
@@ -377,6 +456,28 @@
     cardEls.set(card.id, el);
     boardEl.appendChild(el);
     return el;
+  }
+
+  // ---------- Deadline ----------
+  function setDeadline(id, value) {
+    const card = findCard(id);
+    const el = cardEls.get(id);
+    if (!card || !el) return;
+    if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+    card.deadline = value || null;
+    // Beim Setzen merkt sich die Karte die aktuelle Höhe, falls die Deadline wieder entfernt wird.
+    if (value) card.u = urgencyFromDays(daysUntil(value));
+    el.querySelector('.tb-date').value = card.deadline || '';
+    applyGeometry(el, card);
+    markDirty();
+  }
+
+  // Dringlichkeit ändert sich mit der Zeit: regelmäßig neu berechnen.
+  function refreshDeadlines() {
+    for (const [id, el] of cardEls) {
+      const card = findCard(id);
+      if (card && card.deadline) applyGeometry(el, card);
+    }
   }
 
   // ---------- Bearbeiten ----------
@@ -396,9 +497,11 @@
       const card = findCard(id);
       if (card && (card.w < EDIT_MIN_W || card.h < EDIT_MIN_H)) {
         const left0 = leftOf(card);
+        const top0 = topOf(card);
         card.w = Math.max(card.w, EDIT_MIN_W);
         card.h = Math.max(card.h, EDIT_MIN_H);
         setLeft(card, left0);
+        setTop(card, Math.min(top0, vTravel(card)));
         applyGeometry(el, card);
         markDirty();
       }
@@ -491,29 +594,28 @@
   }
 
   // ---------- Karten anlegen, abhaken, löschen ----------
-  // Sucht die erste freie Stelle im sichtbaren Bereich, damit sich Karten nicht überdecken.
+  // Sucht die erste freie Stelle, damit sich Karten nicht überdecken.
   function findFreeSpot(w, h) {
     const gap = 24;
     const startX = 32;
     const startY = 32;
-    // Ist das Board gerade ausgeblendet (Archiv), gilt eine Standardgröße.
-    const width = boardEl.clientWidth || 1000;
-    const height = boardEl.clientHeight || 700;
+    const width = boardWidth();
+    const height = boardHeight();
     const maxX = Math.max(startX, width - w - gap);
-    const maxY = Math.max(startY, height + boardEl.scrollTop);
+    const maxY = Math.max(startY, height - h - gap);
     const overlaps = (x, y) =>
       board.cards.some((c) => {
         const cx = leftOf(c);
-        return x < cx + c.w + gap && x + w + gap > cx && y < c.y + c.h + gap && y + h + gap > c.y;
+        const cy = topOf(c);
+        return x < cx + c.w + gap && x + w + gap > cx && y < cy + c.h + gap && y + h + gap > cy;
       });
     for (let y = startY; y <= maxY; y += 40) {
       for (let x = startX; x <= maxX; x += 40) {
         if (!overlaps(x, y)) return { x, y };
       }
     }
-    // Kein Platz im sichtbaren Bereich: unten anhängen.
-    const bottom = board.cards.reduce((m, c) => Math.max(m, c.y + c.h), 0);
-    return { x: startX, y: bottom + gap };
+    // Kein Platz mehr: irgendwo platzieren, Überdeckung ist dann unvermeidbar.
+    return { x: startX, y: startY };
   }
 
   function addCard() {
@@ -527,9 +629,13 @@
       color: 'orange',
       done: false,
       html: '',
+      d: 0,
+      u: 0.5,
+      deadline: null,
     };
     board.cards.push(card);
     setLeft(card, spot.x);
+    setTop(card, spot.y);
     emptyHint.hidden = true;
     addCardEl(card);
     markDirty();
@@ -625,7 +731,7 @@
     if (idx < 0) return;
     const [item] = board.archive.splice(idx, 1);
     const spot = findFreeSpot(DEF_W, DEF_H);
-    board.cards.push({
+    const card = {
       id: uid(),
       x: spot.x,
       y: spot.y,
@@ -635,8 +741,12 @@
       done: true,
       html: item.html,
       d: 0,
-    });
-    setLeft(board.cards[board.cards.length - 1], spot.x);
+      u: 0.5,
+      deadline: null,
+    };
+    board.cards.push(card);
+    setLeft(card, spot.x);
+    setTop(card, spot.y);
     renderBoard();
     renderArchive();
     markDirty();
@@ -668,19 +778,26 @@
     const cards = Array.isArray(raw.cards) ? raw.cards : [];
     const archive = Array.isArray(raw.archive) ? raw.archive : [];
     return {
-      cards: cards.map((c) => ({
-        id: String(c.id),
-        x: Math.max(0, num(c.x, 40)),
-        d: typeof c.d === 'number'
-          ? clamp01(c.d)
-          : clamp01((num(c.x, 40) + num(c.w, DEF_W) / 2) / boardWidth()),
-        y: Math.max(0, num(c.y, 40)),
-        w: Math.max(MIN_W, num(c.w, DEF_W)),
-        h: Math.max(MIN_H, num(c.h, DEF_H)),
-        color: COLORS.includes(c.color) ? c.color : 'orange',
-        done: c.done === true,
-        html: typeof c.html === 'string' ? c.html : '',
-      })),
+      cards: cards.map((c) => {
+        const w = Math.max(MIN_W, num(c.w, DEF_W));
+        const h = Math.max(MIN_H, num(c.h, DEF_H));
+        const x = Math.max(0, num(c.x, 40));
+        const y = Math.max(0, num(c.y, 40));
+        const deadline = typeof c.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.deadline) ? c.deadline : null;
+        return {
+          id: String(c.id),
+          x,
+          y,
+          w,
+          h,
+          d: typeof c.d === 'number' ? clamp01(c.d) : clamp01((x + w / 2) / boardWidth()),
+          u: typeof c.u === 'number' ? clamp01(c.u) : clamp01(1 - y / Math.max(1, boardHeight() - h)),
+          deadline,
+          color: COLORS.includes(c.color) ? c.color : 'orange',
+          done: c.done === true,
+          html: typeof c.html === 'string' ? c.html : '',
+        };
+      }),
       archive: archive
         .filter((a) => a && typeof a.id === 'string')
         .map((a) => ({
@@ -695,7 +812,7 @@
     addBtn.addEventListener('click', addCard);
     doneBtn.addEventListener('click', archiveDone);
     window.addEventListener('hashchange', showView);
-    // Bei anderer Fenstergröße bleibt die Schwierigkeit erhalten, die Karten wandern mit.
+    // Bei anderer Fenstergröße bleiben Schwierigkeit und Dringlichkeit erhalten, die Karten wandern mit.
     window.addEventListener('resize', () => {
       for (const [id, el] of cardEls) {
         const card = findCard(id);
@@ -712,6 +829,8 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && editingId) setEditing(editingId, false);
     });
+    // Die Dringlichkeit ändert sich mit dem Kalender, alle 10 Minuten nachziehen.
+    setInterval(refreshDeadlines, 10 * 60 * 1000);
 
     showView();
     loadBoard();

@@ -48,6 +48,18 @@ test('PUT /api/board speichert und GET liefert dasselbe Board', async () => {
   assert.ok(fs.existsSync(dataFile), 'Datei wurde geschrieben');
 });
 
+test('Vor jedem Speichern wird die bisherige Fassung als .bak gesichert', async () => {
+  const first = fs.readFileSync(dataFile, 'utf8');
+  const second = { cards: [], archive: [] };
+  const res = await fetch(`${base}/api/board`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(second),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(fs.readFileSync(`${dataFile}.bak`, 'utf8'), first);
+});
+
 test('PUT mit ungültigem Format wird mit 400 abgelehnt', async () => {
   const res = await fetch(`${base}/api/board`, {
     method: 'PUT',
