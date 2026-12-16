@@ -136,10 +136,23 @@ function createServer({ dataFile = DEFAULT_DATA_FILE } = {}) {
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
-  const host = '127.0.0.1';
-  createServer().listen(port, host, () => {
+
+  const server = createServer();
+  server.on('error', (err) => {
+    console.error(`Port ${port} kann nicht geöffnet werden: ${err.message}`);
+    process.exit(1);
+  });
+  server.listen(port, '127.0.0.1', () => {
     console.log(`Task Visualizer läuft auf http://localhost:${port}`);
   });
+
+  // "localhost" wird unter Windows oft zuerst als IPv6 (::1) aufgelöst.
+  // Deshalb auch dort lauschen, nur auf dem eigenen Rechner (kein LAN-Zugriff).
+  const serverV6 = createServer();
+  serverV6.on('error', () => {
+    // IPv6 ist evtl. deaktiviert, dann reicht 127.0.0.1.
+  });
+  serverV6.listen(port, '::1');
 }
 
 module.exports = { createServer, isValidBoard };

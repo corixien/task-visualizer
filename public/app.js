@@ -6,6 +6,12 @@
   const MIN_H = 100;
   const DEF_W = 270;
   const DEF_H = 120;
+  // Beim Bearbeiten wächst eine Karte mindestens auf diese Größe.
+  const EDIT_MIN_W = 300;
+  const EDIT_MIN_H = 250;
+  // Einheitliche Grundschrift: nie größer als BASE_MAX, nie kleiner als BASE_MIN.
+  const BASE_MIN = 11;
+  const BASE_MAX = 22;
   const COLORS = ['orange', 'hell', 'grau', 'dunkel'];
   const COLOR_LABELS = { orange: 'Orange', hell: 'Hellgrau', grau: 'Grau', dunkel: 'Dunkelgrau' };
   const SIZE_CLASSES = ['fs-s', 'fs-m', 'fs-l', 'fs-xl'];
@@ -31,6 +37,7 @@
   let topZ = 1;
   let saveTimer = null;
   let saveChain = Promise.resolve();
+  let fitTimer = null;
 
   // ---------- Helfer ----------
   function uid() {
@@ -95,32 +102,90 @@
   }
 
   // ---------- Speichern ----------
+  // ---------- Einheitliche Schriftgröße ----------
+  // Misst, wie groß der Text in genau dieser Karte höchstens sein darf (Binärsuche).
+  function fitBase(html, body) {
+    const cs = getComputedStyle(body);
+    const w = body.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const h = body.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    if (w <= 0 || h <= 0) return BASE_MAX;
+
+    const probe = document.createElement('div');
+    probe.className = 'probe';
+    probe.style.width = `${w}px`;
+    probe.innerHTML = `<div class="card-body">${sanitize(html)}</div>`;
+    document.body.appendChild(probe);
+    const inner = probe.firstElementChild;
+
+    let lo = BASE_MIN;
+    let hi = BASE_MAX;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      probe.style.setProperty('--base', `${mid}px`);
+      if (inner.offsetHeight <= h) lo = mid;
+      else hi = mid;
+    }
+    probe.remove();
+    return lo;
+  }
+
+  // Ein Wert für alle Karten: der kleinste passende, damit jede Karte den Text fasst.
+  function updateUniformSize() {
+    let base = BASE_MAX;
+    let anyText = false;
+    for (const card of board.cards) {
+      if (!plainText(card.html)) continue;
+      const el = cardEls.get(card.id);
+      if (!el) continue;
+      anyText = true;
+      base = Math.min(base, fitBase(card.html, el.querySelector('.card-body')));
+    }
+    if (!anyText) base = BASE_MAX;
+    base = Math.max(BASE_MIN, Math.floor(base * 2) / 2);
+    boardEl.style.setProperty('--base', `${base}px`);
+  }
+
+  function scheduleFit() {
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(updateUniformSize, 60);
+  }
+
   function markDirty() {
     if (!loaded) return;
+    scheduleFit();
     updateDoneButton();
     setStatus('Speichert …');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 300);
   }
 
-  function flushSave() {
+  function flushSave(onUnload = false) {
     if (!loaded) return;
     clearTimeout(saveTimer);
     saveTimer = null;
     const payload = JSON.stringify(board);
-    saveChain = saveChain.then(() =>
-      fetch('/api/board', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        keepalive: true,
-      })
-        .then((res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          setStatus('Gespeichert');
-        })
-        .catch(() => setStatus('Fehler beim Speichern'))
-    );
+
+    const send = async () => {
+      try {
+        const res = await fetch('/api/board', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          // keepalive nur beim Schließen: Browser begrenzen solche Requests auf 64 KB.
+          keepalive: onUnload,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setStatus('Gespeichert');
+      } catch (err) {
+        // Server nicht erreichbar: Änderungen bleiben im Speicher, es wird automatisch erneut versucht.
+        setStatus('Server nicht erreichbar – Änderungen werden gespeichert, sobald er läuft');
+        if (!onUnload) {
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(() => flushSave(), 3000);
+        }
+      }
+    };
+    saveChain = saveChain.then(send);
   }
 
   // ---------- Geometrie ----------
@@ -205,6 +270,7 @@
     for (const card of board.cards) addCardEl(card);
     emptyHint.hidden = board.cards.length > 0;
     updateDoneButton();
+    scheduleFit();
   }
 
   function setDone(el, done) {
@@ -295,6 +361,13 @@
     if (on) {
       editingId = id;
       bringToFront(el);
+      const card = findCard(id);
+      if (card && (card.w < EDIT_MIN_W || card.h < EDIT_MIN_H)) {
+        card.w = Math.max(card.w, EDIT_MIN_W);
+        card.h = Math.max(card.h, EDIT_MIN_H);
+        applyGeometry(el, card);
+        markDirty();
+      }
       body.focus();
       focusEnd(body);
       return;
@@ -582,7 +655,7 @@
     doneBtn.addEventListener('click', archiveDone);
     window.addEventListener('hashchange', showView);
     window.addEventListener('beforeunload', () => {
-      if (saveTimer) flushSave();
+      if (saveTimer) flushSave(true);
     });
     boardEl.addEventListener('pointerdown', (e) => {
       if (e.target === boardEl && editingId) setEditing(editingId, false);
@@ -592,6 +665,11 @@
     });
 
     showView();
+    loadBoard();
+  }
+
+  // Ohne geladene Daten wird nichts gespeichert, sonst würde das Board überschrieben.
+  async function loadBoard() {
     setStatus('Lädt …');
     try {
       const res = await fetch('/api/board', { cache: 'no-store' });
@@ -602,8 +680,8 @@
       renderArchive();
       setStatus('Bereit');
     } catch (err) {
-      // Ohne geladene Daten nicht speichern, sonst würde das Board überschrieben.
-      setStatus('Server nicht erreichbar – nichts wird gespeichert');
+      setStatus('Server nicht erreichbar – neuer Versuch in 3 Sekunden');
+      setTimeout(loadBoard, 3000);
     }
   }
 
