@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Task Visualizer</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-dot" aria-hidden="true"></span>
+      <img class="brand-logo" src="favicon.svg" width="28" height="28" alt="">
       <span class="brand-name">Task Visualizer</span>
       <span id="status" class="status" role="status" aria-live="polite"></span>
     </div>
@@ -27,6 +28,11 @@
 
   <main>
     <section id="view-board" class="view">
+      <div class="scale" aria-hidden="true">
+        <span class="scale-label easy"><span class="scale-dot"></span>Einfach</span>
+        <span class="scale-bar"></span>
+        <span class="scale-label hard">Schwer<span class="scale-dot"></span></span>
+      </div>
       <div id="board" class="board">
         <p id="empty-hint" class="empty-hint" hidden>
           Noch keine Tasks. Oben rechts auf <strong>+</strong> klicken, um den ersten Task anzulegen.

@@ -172,14 +172,62 @@ main {
   flex-direction: column;
 }
 
+/* Links einfach (grünlich), rechts schwer (warm orange): der Verlauf zeigt die Schwierigkeit. */
 .board {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
-  background-color: var(--bg);
-  background-image: radial-gradient(circle, #2a2e35 1.1px, transparent 1.5px);
-  background-size: 26px 26px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background-color: #17191d;
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, 0.07) 1.1px, transparent 1.5px),
+    linear-gradient(90deg, #0d2e2e 0%, #15191d 42%, #241a18 74%, #3b1e13 100%);
+  background-size: 26px 26px, 100% 100%;
+}
+
+/* Skala über dem Board: Einfach links, Schwer rechts */
+.scale {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 24px 14px;
+  background: var(--bg);
+}
+
+.scale-bar {
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2fb8a0 0%, #c9a24a 50%, #ff8a3d 100%);
+}
+
+.scale-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.scale-label.easy { color: #2fb8a0; }
+.scale-label.hard { color: #ff8a3d; }
+
+.scale-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.brand-logo {
+  display: block;
+  width: 28px;
+  height: 28px;
 }
 
 .empty-hint {

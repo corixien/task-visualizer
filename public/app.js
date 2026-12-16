@@ -54,6 +54,32 @@
     return board.cards.find((c) => c.id === id);
   }
 
+  // ---------- Schwierigkeit = horizontale Position ----------
+  // d = 0 ganz links (einfach), d = 1 ganz rechts (schwer). So bleibt die Zuordnung
+  // auch bei anderer Fenstergröße erhalten.
+  let lastWidth = 0;
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+  function boardWidth() {
+    if (boardEl.clientWidth) lastWidth = boardEl.clientWidth;
+    return lastWidth || 1000;
+  }
+
+  // Wie weit sich eine Karte horizontal bewegen kann.
+  function travel(card) {
+    return Math.max(0, boardWidth() - card.w);
+  }
+
+  function leftOf(card) {
+    return clamp01(card.d) * travel(card);
+  }
+
+  // Setzt die Schwierigkeit so, dass die Karte an der Stelle left steht.
+  function setLeft(card, left) {
+    const t = travel(card);
+    card.d = t > 0 ? clamp01(left / t) : 0;
+  }
+
   function setStatus(text) {
     statusEl.textContent = text;
   }
@@ -190,7 +216,9 @@
 
   // ---------- Geometrie ----------
   function applyGeometry(el, card) {
-    el.style.left = `${card.x}px`;
+    const left = leftOf(card);
+    card.x = Math.round(left);
+    el.style.left = `${left}px`;
     el.style.top = `${card.y}px`;
     el.style.width = `${card.w}px`;
     el.style.height = `${card.h}px`;
@@ -215,7 +243,7 @@
 
     const sx = e.clientX;
     const sy = e.clientY;
-    const ox = card.x;
+    const ol = leftOf(card);
     const oy = card.y;
     let moved = false;
 
@@ -224,7 +252,8 @@
       const dy = ev.clientY - sy;
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
-      card.x = Math.max(0, ox + dx);
+      // Horizontal bestimmt die Schwierigkeit, vertikal nur die Lage auf dem Board.
+      setLeft(card, Math.min(travel(card), Math.max(0, ol + dx)));
       card.y = Math.max(0, oy + dy);
       applyGeometry(el, card);
     };
@@ -248,9 +277,12 @@
     const sy = e.clientY;
     const ow = card.w;
     const oh = card.h;
+    // Beim Vergrößern bleibt die linke Kante stehen.
+    const left0 = leftOf(card);
     const move = (ev) => {
-      card.w = Math.max(MIN_W, ow + ev.clientX - sx);
+      card.w = Math.min(boardWidth(), Math.max(MIN_W, ow + ev.clientX - sx));
       card.h = Math.max(MIN_H, oh + ev.clientY - sy);
+      setLeft(card, left0);
       applyGeometry(el, card);
     };
     const up = () => {
@@ -363,8 +395,10 @@
       bringToFront(el);
       const card = findCard(id);
       if (card && (card.w < EDIT_MIN_W || card.h < EDIT_MIN_H)) {
+        const left0 = leftOf(card);
         card.w = Math.max(card.w, EDIT_MIN_W);
         card.h = Math.max(card.h, EDIT_MIN_H);
+        setLeft(card, left0);
         applyGeometry(el, card);
         markDirty();
       }
@@ -468,9 +502,10 @@
     const maxX = Math.max(startX, width - w - gap);
     const maxY = Math.max(startY, height + boardEl.scrollTop);
     const overlaps = (x, y) =>
-      board.cards.some(
-        (c) => x < c.x + c.w + gap && x + w + gap > c.x && y < c.y + c.h + gap && y + h + gap > c.y
-      );
+      board.cards.some((c) => {
+        const cx = leftOf(c);
+        return x < cx + c.w + gap && x + w + gap > cx && y < c.y + c.h + gap && y + h + gap > c.y;
+      });
     for (let y = startY; y <= maxY; y += 40) {
       for (let x = startX; x <= maxX; x += 40) {
         if (!overlaps(x, y)) return { x, y };
@@ -494,6 +529,7 @@
       html: '',
     };
     board.cards.push(card);
+    setLeft(card, spot.x);
     emptyHint.hidden = true;
     addCardEl(card);
     markDirty();
@@ -598,7 +634,9 @@
       color: 'orange',
       done: true,
       html: item.html,
+      d: 0,
     });
+    setLeft(board.cards[board.cards.length - 1], spot.x);
     renderBoard();
     renderArchive();
     markDirty();
@@ -633,6 +671,9 @@
       cards: cards.map((c) => ({
         id: String(c.id),
         x: Math.max(0, num(c.x, 40)),
+        d: typeof c.d === 'number'
+          ? clamp01(c.d)
+          : clamp01((num(c.x, 40) + num(c.w, DEF_W) / 2) / boardWidth()),
         y: Math.max(0, num(c.y, 40)),
         w: Math.max(MIN_W, num(c.w, DEF_W)),
         h: Math.max(MIN_H, num(c.h, DEF_H)),
@@ -654,6 +695,14 @@
     addBtn.addEventListener('click', addCard);
     doneBtn.addEventListener('click', archiveDone);
     window.addEventListener('hashchange', showView);
+    // Bei anderer Fenstergröße bleibt die Schwierigkeit erhalten, die Karten wandern mit.
+    window.addEventListener('resize', () => {
+      for (const [id, el] of cardEls) {
+        const card = findCard(id);
+        if (card) applyGeometry(el, card);
+      }
+      scheduleFit();
+    });
     window.addEventListener('beforeunload', () => {
       if (saveTimer) flushSave(true);
     });
